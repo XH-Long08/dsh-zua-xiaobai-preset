@@ -1056,7 +1056,7 @@ window.__ModuleLoader__.load({
           if (!response.ok) throw new Error(payload.error || raw.slice(0, 100) || `HTTP ${response.status}`);
           const pois = Array.isArray(payload.pois) ? payload.pois : [];
           setAmapResults(pois);
-          setAmapMsg(pois.length ? `找到 ${pois.length} 个结果` : '没有搜到结果，换个关键词试试');
+          setAmapMsg(pois.length ? `找到 ${pois.length} 个结果（按距离排序）` : '没有搜到结果，换个关键词试试');
         } catch (error) {
           setAmapResults([]);
           setAmapMsg(`搜索失败：${error.message || error}`);
@@ -1256,7 +1256,7 @@ window.__ModuleLoader__.load({
                         key: index,
                         style: { borderTop: '.5px solid rgba(127,127,127,0.2)', paddingTop: '5px', fontSize: '11px' },
                       },
-                      h('div', { style: { fontWeight: 600 } }, `${place.name || ''}${place.distance ? ` · ${place.distance}m` : ''}`),
+                      h('div', { style: { fontWeight: 600 } }, `${place.name || ''}${place.distance ? ` · ${place.distance >= 1000 ? (place.distance / 1000).toFixed(1) + 'km' : place.distance + 'm'}` : ''}`),
                       h('div', { style: { opacity: 0.6 } }, `${place.address || ''}${place.tel ? ` · ${place.tel}` : ''}`),
                       place.location
                         ? h(
