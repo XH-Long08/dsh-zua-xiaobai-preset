@@ -1,4 +1,4 @@
-﻿window.__ModuleLoader__.load({
+window.__ModuleLoader__.load({
   id: '@local/dsh-zua-xiaobai-preset',
   factory(require) {
     const React = require('react');
@@ -8,6 +8,10 @@
     const KIND = 'zua-panel';
     const STORE_KEY = 'zua-panel.timetable.v2';
     const WEEK_KEY = 'zua-panel.week.v1';
+
+    try {
+      localStorage.removeItem('zua-amap-key');
+    } catch {}
 
 
     const LINKS = [
