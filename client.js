@@ -943,6 +943,11 @@ window.__ModuleLoader__.load({
       const currentWeek = Math.max(1, Math.min(info.week, 19));
       const [timetable, setTimetable] = React.useState(loadTimetable);
       const [sheetWeek, setSheetWeek] = React.useState(loadWeek);
+      const [amapKey, setAmapKey] = React.useState(() => localStorage.getItem('zua-amap-key') || '');
+      const [amapQuery, setAmapQuery] = React.useState('');
+      const [amapResults, setAmapResults] = React.useState([]);
+      const [amapBusy, setAmapBusy] = React.useState(false);
+      const [amapMsg, setAmapMsg] = React.useState('');
       const [draft, setDraft] = React.useState('');
       const [msg, setMsg] = React.useState('');
       const [username, setUsername] = React.useState('');
@@ -1025,6 +1030,51 @@ window.__ModuleLoader__.load({
       const todays = timetable
         .filter((c) => c.day === today && weekIncluded(c.weeks, filterWeek))
         .sort((a, b) => (parseInt(a.periods, 10) || 0) - (parseInt(b.periods, 10) || 0));
+
+      const searchAmap = async () => {
+        const key = amapKey.trim();
+        if (!/^[0-9a-f]{32}$/i.test(key)) {
+          setAmapMsg('请先填写高德 Web 服务 Key（32 位）');
+          return;
+        }
+        if (!amapQuery.trim()) return;
+        localStorage.setItem('zua-amap-key', key);
+        setAmapBusy(true);
+        setAmapMsg('搜索中…');
+        try {
+          const response = await fetch('http://127.0.0.1:27127/zua-panel/amap/search', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ key, keywords: amapQuery.trim() }),
+            signal: AbortSignal.timeout(20000),
+          });
+          const raw = await response.text();
+          let payload = {};
+          try {
+            payload = JSON.parse(raw);
+          } catch {}
+          if (!response.ok) throw new Error(payload.error || raw.slice(0, 100) || `HTTP ${response.status}`);
+          const pois = Array.isArray(payload.pois) ? payload.pois : [];
+          setAmapResults(pois);
+          setAmapMsg(pois.length ? `找到 ${pois.length} 个结果` : '没有搜到结果，换个关键词试试');
+        } catch (error) {
+          setAmapResults([]);
+          setAmapMsg(`搜索失败：${error.message || error}`);
+        } finally {
+          setAmapBusy(false);
+        }
+      };
+
+      const openAmapNavigation = (place) => {
+        const location = String(place.location || '').trim();
+        if (!location) return;
+        const url = `https://uri.amap.com/marker?position=${location}&name=${encodeURIComponent(place.name || '地点')}&src=zua&coordinate=gaode&callnative=1`;
+        let ok = false;
+        try {
+          ok = window.__zuaOpenInBrowser && window.__zuaOpenInBrowser(url);
+        } catch {}
+        if (!ok) copyText(url);
+      };
 
       const linkRow = h(
         'div',
@@ -1140,6 +1190,90 @@ window.__ModuleLoader__.load({
             '点击在右侧内置浏览器打开新标签，不调用系统默认程序',
           ),
           linkRow,
+        ),
+        h(
+          'div',
+          null,
+          h('div', { style: sectionTitle }, '地图搜索'),
+          h(
+            'div',
+            { style: { ...card, display: 'flex', flexDirection: 'column', gap: '8px' } },
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px' } },
+              h('input', {
+                type: 'password',
+                value: amapKey,
+                onChange: (e) => setAmapKey(e.target.value),
+                placeholder: '高德 Web 服务 Key',
+                style: { ...inputStyle, flex: 1 },
+              }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' },
+                  onClick: () => {
+                    localStorage.setItem('zua-amap-key', amapKey.trim());
+                    setAmapMsg(amapKey.trim() ? 'Key 已保存到本机' : '已清空 Key');
+                  },
+                },
+                '保存',
+              ),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px' } },
+              h('input', {
+                value: amapQuery,
+                onChange: (e) => setAmapQuery(e.target.value),
+                onKeyDown: (e) => {
+                  if (e.key === 'Enter') searchAmap();
+                },
+                placeholder: '搜地点，如「打印店」「近邻宝」',
+                style: { ...inputStyle, flex: 1 },
+              }),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' },
+                  disabled: amapBusy,
+                  onClick: searchAmap,
+                },
+                amapBusy ? '搜索中' : '搜索',
+              ),
+            ),
+            amapMsg ? h('div', { style: { fontSize: '11px', opacity: 0.6 } }, amapMsg) : null,
+            amapResults.length
+              ? h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflow: 'auto' } },
+                  amapResults.map((place, index) =>
+                    h(
+                      'div',
+                      {
+                        key: index,
+                        style: { borderTop: '.5px solid rgba(127,127,127,0.2)', paddingTop: '5px', fontSize: '11px' },
+                      },
+                      h('div', { style: { fontWeight: 600 } }, `${place.name || ''}${place.distance ? ` · ${place.distance}m` : ''}`),
+                      h('div', { style: { opacity: 0.6 } }, `${place.address || ''}${place.tel ? ` · ${place.tel}` : ''}`),
+                      place.location
+                        ? h(
+                            'button',
+                            {
+                              type: 'button',
+                              style: { ...chipStyle, padding: '2px 8px', fontSize: '10px', marginTop: '3px' },
+                              onClick: () => openAmapNavigation(place),
+                            },
+                            '导航',
+                          )
+                        : null,
+                    ),
+                  ),
+                )
+              : null,
+          ),
         ),
         h(
           'div',

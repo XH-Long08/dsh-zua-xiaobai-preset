@@ -334,6 +334,50 @@ async function llmParse(ctx, text) {
   }
 }
 
+async function handleAmap(req, res) {
+  if (req.method === 'OPTIONS') return send(res, 204, {});
+  if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
+  let body;
+  try {
+    body = JSON.parse((await readBody(req)).toString('utf8'));
+  } catch {
+    return send(res, 400, { error: 'invalid json' });
+  }
+  const key = String(body.key || '').trim();
+  const keywords = String(body.keywords || '').trim();
+  if (!/^[0-9a-f]{32}$/i.test(key)) return send(res, 400, { error: 'invalid amap key' });
+  if (!keywords) return send(res, 400, { error: 'keywords required' });
+
+  const params = new URLSearchParams({
+    key,
+    keywords,
+    city: String(body.city || '郑州'),
+    citylimit: 'true',
+    offset: '10',
+    page: '1',
+    extensions: 'base',
+  });
+  if (body.location) params.set('location', String(body.location));
+  try {
+    const response = await fetch(`https://restapi.amap.com/v3/place/text?${params}`, {
+      signal: AbortSignal.timeout(10000),
+    });
+    const data = await response.json();
+    if (String(data.status) !== '1') return send(res, 502, { error: data.info || 'amap error', infocode: data.infocode });
+    const pois = (Array.isArray(data.pois) ? data.pois : []).map((poi) => ({
+      name: poi.name,
+      address: Array.isArray(poi.address) ? '' : poi.address,
+      location: poi.location,
+      tel: Array.isArray(poi.tel) ? '' : poi.tel,
+      distance: Array.isArray(poi.distance) ? '' : poi.distance || '',
+      type: Array.isArray(poi.type) ? '' : poi.type,
+    }));
+    return send(res, 200, { ok: true, count: pois.length, pois });
+  } catch (error) {
+    return send(res, 502, { error: String(error?.message || error) });
+  }
+}
+
 async function loginJw(ctx, username, password, requestedWeek = 0) {
   jw.cookies.clear();
   jw.loggedIn = false;
@@ -462,6 +506,14 @@ export function apply(ctx) {
   try {
     const server = createServer((req, res) => {
       console.log('[zua-panel]', req.method, req.url);
+      if (req.url && req.url.startsWith('/zua-panel/amap/')) {
+        Promise.resolve(handleAmap(req, res)).catch((error) => {
+          try {
+            send(res, 500, { error: String(error?.message || error) });
+          } catch {}
+        });
+        return;
+      }
       if (req.url && req.url.startsWith('/zua-panel/jw/')) {
         Promise.resolve(handleJw(ctx, req, res)).catch((error) => {
           try {
