@@ -9,6 +9,31 @@ window.__ModuleLoader__.load({
     const STORE_KEY = 'zua-panel.timetable.v2';
     const WEEK_KEY = 'zua-panel.week.v1';
 
+    const LOCAL_POIS = [
+      ['西门', ['西大门', '正门'], '文苑西路，学校正门'],
+      ['北门', ['北大门'], '平安大道，近 8 号实验楼、专家公寓'],
+      ['东门', ['东大门'], '龙子湖西路，近专家公寓、东操场'],
+      ['南门', ['南大门'], '相济路，近行政楼、近邻宝'],
+      ['图书馆', ['图书室'], '校园中心，东侧邻沁湖'],
+      ['综合楼', ['综合办公楼'], '图书馆西北侧'],
+      ['航空文化馆', ['文化馆'], '图书馆北侧'],
+      ['西苑餐厅', ['西餐厅', '西苑'], '校园西侧，近 20-25 号宿舍楼'],
+      ['东苑餐厅', ['东餐厅', '东苑'], '校园东南，近 12-13 号宿舍楼'],
+      ['民族餐厅', ['清真餐厅'], '东苑餐厅西南角'],
+      ['近邻宝', ['快递', '快递站', '菜鸟'], '24-25 号楼南、西篮球场北；京东在内、顺丰再往里'],
+      ['丹尼斯', ['丹尼斯超市', '超市'], '校园东南，近 12-13 号楼和相济路'],
+      ['东操场', ['操场', '田径场'], '校园东侧，近体育馆'],
+      ['体育馆', ['羽毛球馆'], '校园东侧'],
+      ['西操场', ['西田径场'], '校园西南角，近网球场、训练馆'],
+      ['校医院', ['医院', '郑航医院'], '行政办公楼 A 楼，南门里侧，急诊 24 小时'],
+      ['行政楼', ['行政办公楼'], '南门附近'],
+      ['沁湖', ['湖'], '图书馆东侧'],
+      ['月牙湖', [], '中心广场西北方向'],
+      ['1-3号宿舍楼', ['1号楼', '2号楼', '3号楼'], '校园西北侧'],
+      ['20-25号宿舍楼', ['20号楼', '25号楼'], '校园西侧，近西苑餐厅'],
+      ['12-13号宿舍楼', ['12号楼', '13号楼'], '校园东南，近东苑餐厅'],
+    ];
+
     const LINKS = [
       ['教务系统', 'http://jwglxt.zua.edu.cn/eams/loginExt.action'],
       ['智慧门户', 'https://sfrz.zua.edu.cn/'],
@@ -1033,11 +1058,24 @@ window.__ModuleLoader__.load({
 
       const searchAmap = async () => {
         const key = amapKey.trim();
+        const query = amapQuery.trim();
+        if (!query) return;
         if (!/^[0-9a-f]{32}$/i.test(key)) {
-          setAmapMsg('请先填写高德 Web 服务 Key（32 位）');
+          const hits = LOCAL_POIS.filter(
+            ([name, aliases, desc]) =>
+              name.includes(query) ||
+              query.includes(name) ||
+              aliases.some((alias) => alias.includes(query) || query.includes(alias)) ||
+              desc.includes(query),
+          );
+          setAmapResults(hits.map(([name, , desc]) => ({ name, address: desc, location: '', distance: 0 })));
+          setAmapMsg(
+            hits.length
+              ? `本地校园匹配 ${hits.length} 个（未填 Key）`
+              : '本地没有匹配，点「高德搜」联网查',
+          );
           return;
         }
-        if (!amapQuery.trim()) return;
         localStorage.setItem('zua-amap-key', key);
         setAmapBusy(true);
         setAmapMsg('搜索中…');
@@ -1063,6 +1101,20 @@ window.__ModuleLoader__.load({
         } finally {
           setAmapBusy(false);
         }
+      };
+
+      const openMapSearch = (engine) => {
+        const query = amapQuery.trim();
+        if (!query) return;
+        const url =
+          engine === 'amap'
+            ? `https://uri.amap.com/search?keyword=${encodeURIComponent(query)}&city=${encodeURIComponent('郑州')}&src=zua&callnative=1`
+            : `https://map.baidu.com/search?query=${encodeURIComponent(query)}`;
+        let ok = false;
+        try {
+          ok = window.__zuaOpenInBrowser && window.__zuaOpenInBrowser(url);
+        } catch {}
+        if (!ok) copyText(url);
       };
 
       const openAmapNavigation = (place) => {
@@ -1243,6 +1295,29 @@ window.__ModuleLoader__.load({
                 },
                 amapBusy ? '搜索中' : '搜索',
               ),
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { ...chipStyle, padding: '3px 8px', fontSize: '10px' },
+                  onClick: () => openMapSearch('amap'),
+                },
+                '高德搜',
+              ),
+              h(
+                'button',
+                {
+                  type: 'button',
+                  style: { ...chipStyle, padding: '3px 8px', fontSize: '10px' },
+                  onClick: () => openMapSearch('baidu'),
+                },
+                '百度搜',
+              ),
+              h('span', { style: { fontSize: '10px', opacity: 0.5 } }, '不填 Key 只搜校内地点；填 Key 搜周边'),
             ),
             amapMsg ? h('div', { style: { fontSize: '11px', opacity: 0.6 } }, amapMsg) : null,
             amapResults.length
