@@ -1,4 +1,4 @@
-import { Buffer } from 'node:buffer';
+﻿import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -334,99 +334,6 @@ async function llmParse(ctx, text) {
   }
 }
 
-const CAMPUS_LOCATION = '113.801885,34.801931';
-
-function haversineMeters(a, b) {
-  const [lng1, lat1] = String(a).split(',').map(Number);
-  const [lng2, lat2] = String(b).split(',').map(Number);
-  if (![lng1, lat1, lng2, lat2].every(Number.isFinite)) return undefined;
-  const rad = Math.PI / 180;
-  const dLat = (lat2 - lat1) * rad;
-  const dLng = (lng2 - lng1) * rad;
-  const h =
-    Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLng / 2) ** 2;
-  return Math.round(2 * 6371000 * Math.asin(Math.sqrt(h)));
-}
-
-async function amapFetch(path, params) {
-  const response = await fetch(`https://restapi.amap.com${path}?${params}`, {
-    signal: AbortSignal.timeout(10000),
-  });
-  return response.json();
-}
-
-function normalizePois(data, origin) {
-  const pois = (Array.isArray(data.pois) ? data.pois : []).map((poi) => {
-    const location = Array.isArray(poi.location) ? '' : poi.location;
-    const rawDistance = Array.isArray(poi.distance) ? poi.distance[0] : poi.distance;
-    const distance = Number(rawDistance) || haversineMeters(origin, location) || 0;
-    return {
-      name: Array.isArray(poi.name) ? '' : poi.name,
-      address: Array.isArray(poi.address) ? '' : poi.address,
-      location,
-      tel: Array.isArray(poi.tel) ? '' : poi.tel,
-      type: Array.isArray(poi.type) ? '' : poi.type,
-      distance,
-    };
-  });
-  return pois.filter((poi) => poi.name).sort((a, b) => a.distance - b.distance);
-}
-
-async function handleAmap(req, res) {
-  if (req.method === 'OPTIONS') return send(res, 204, {});
-  if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
-  let body;
-  try {
-    body = JSON.parse((await readBody(req)).toString('utf8'));
-  } catch {
-    return send(res, 400, { error: 'invalid json' });
-  }
-  const key = String(body.key || '').trim();
-  const keywords = String(body.keywords || '').trim();
-  if (!/^[0-9a-f]{32}$/i.test(key)) return send(res, 400, { error: 'invalid amap key' });
-  if (!keywords) return send(res, 400, { error: 'keywords required' });
-
-  const origin = String(body.location || CAMPUS_LOCATION);
-  try {
-    const around = await amapFetch(
-      '/v3/place/around',
-      new URLSearchParams({
-        key,
-        keywords,
-        location: origin,
-        radius: String(Number(body.radius) || 3000),
-        sortrule: 'distance',
-        offset: '10',
-        page: '1',
-        extensions: 'base',
-      }),
-    );
-    if (String(around.status) === '1') {
-      const pois = normalizePois(around, origin);
-      if (pois.length) return send(res, 200, { ok: true, mode: 'around', count: pois.length, pois });
-    }
-
-    const text = await amapFetch(
-      '/v3/place/text',
-      new URLSearchParams({
-        key,
-        keywords,
-        city: String(body.city || '郑州'),
-        citylimit: 'true',
-        location: origin,
-        offset: '10',
-        page: '1',
-        extensions: 'base',
-      }),
-    );
-    if (String(text.status) !== '1') return send(res, 502, { error: text.info || 'amap error' });
-    const pois = normalizePois(text, origin);
-    return send(res, 200, { ok: true, mode: 'text', count: pois.length, pois });
-  } catch (error) {
-    return send(res, 502, { error: String(error?.message || error) });
-  }
-}
-
 async function loginJw(ctx, username, password, requestedWeek = 0) {
   jw.cookies.clear();
   jw.loggedIn = false;
@@ -555,14 +462,6 @@ export function apply(ctx) {
   try {
     const server = createServer((req, res) => {
       console.log('[zua-panel]', req.method, req.url);
-      if (req.url && req.url.startsWith('/zua-panel/amap/')) {
-        Promise.resolve(handleAmap(req, res)).catch((error) => {
-          try {
-            send(res, 500, { error: String(error?.message || error) });
-          } catch {}
-        });
-        return;
-      }
       if (req.url && req.url.startsWith('/zua-panel/jw/')) {
         Promise.resolve(handleJw(ctx, req, res)).catch((error) => {
           try {

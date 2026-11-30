@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({
+﻿window.__ModuleLoader__.load({
   id: '@local/dsh-zua-xiaobai-preset',
   factory(require) {
     const React = require('react');
@@ -9,30 +9,6 @@ window.__ModuleLoader__.load({
     const STORE_KEY = 'zua-panel.timetable.v2';
     const WEEK_KEY = 'zua-panel.week.v1';
 
-    const LOCAL_POIS = [
-      ['西门', ['西大门', '正门'], '文苑西路，学校正门'],
-      ['北门', ['北大门'], '平安大道，近 8 号实验楼、专家公寓'],
-      ['东门', ['东大门'], '龙子湖西路，近专家公寓、东操场'],
-      ['南门', ['南大门'], '相济路，近行政楼、近邻宝'],
-      ['图书馆', ['图书室'], '校园中心，东侧邻沁湖'],
-      ['综合楼', ['综合办公楼'], '图书馆西北侧'],
-      ['航空文化馆', ['文化馆'], '图书馆北侧'],
-      ['西苑餐厅', ['西餐厅', '西苑'], '校园西侧，近 20-25 号宿舍楼'],
-      ['东苑餐厅', ['东餐厅', '东苑'], '校园东南，近 12-13 号宿舍楼'],
-      ['民族餐厅', ['清真餐厅'], '东苑餐厅西南角'],
-      ['近邻宝', ['快递', '快递站', '菜鸟'], '24-25 号楼南、西篮球场北；京东在内、顺丰再往里'],
-      ['丹尼斯', ['丹尼斯超市', '超市'], '校园东南，近 12-13 号楼和相济路'],
-      ['东操场', ['操场', '田径场'], '校园东侧，近体育馆'],
-      ['体育馆', ['羽毛球馆'], '校园东侧'],
-      ['西操场', ['西田径场'], '校园西南角，近网球场、训练馆'],
-      ['校医院', ['医院', '郑航医院'], '行政办公楼 A 楼，南门里侧，急诊 24 小时'],
-      ['行政楼', ['行政办公楼'], '南门附近'],
-      ['沁湖', ['湖'], '图书馆东侧'],
-      ['月牙湖', [], '中心广场西北方向'],
-      ['1-3号宿舍楼', ['1号楼', '2号楼', '3号楼'], '校园西北侧'],
-      ['20-25号宿舍楼', ['20号楼', '25号楼'], '校园西侧，近西苑餐厅'],
-      ['12-13号宿舍楼', ['12号楼', '13号楼'], '校园东南，近东苑餐厅'],
-    ];
 
     const LINKS = [
       ['教务系统', 'http://jwglxt.zua.edu.cn/eams/loginExt.action'],
@@ -968,11 +944,6 @@ window.__ModuleLoader__.load({
       const currentWeek = Math.max(1, Math.min(info.week, 19));
       const [timetable, setTimetable] = React.useState(loadTimetable);
       const [sheetWeek, setSheetWeek] = React.useState(loadWeek);
-      const [amapKey, setAmapKey] = React.useState(() => localStorage.getItem('zua-amap-key') || '');
-      const [amapQuery, setAmapQuery] = React.useState('');
-      const [amapResults, setAmapResults] = React.useState([]);
-      const [amapBusy, setAmapBusy] = React.useState(false);
-      const [amapMsg, setAmapMsg] = React.useState('');
       const [draft, setDraft] = React.useState('');
       const [msg, setMsg] = React.useState('');
       const [username, setUsername] = React.useState('');
@@ -1056,77 +1027,6 @@ window.__ModuleLoader__.load({
         .filter((c) => c.day === today && weekIncluded(c.weeks, filterWeek))
         .sort((a, b) => (parseInt(a.periods, 10) || 0) - (parseInt(b.periods, 10) || 0));
 
-      const searchAmap = async () => {
-        const key = amapKey.trim();
-        const query = amapQuery.trim();
-        if (!query) return;
-        if (!/^[0-9a-f]{32}$/i.test(key)) {
-          const hits = LOCAL_POIS.filter(
-            ([name, aliases, desc]) =>
-              name.includes(query) ||
-              query.includes(name) ||
-              aliases.some((alias) => alias.includes(query) || query.includes(alias)) ||
-              desc.includes(query),
-          );
-          setAmapResults(hits.map(([name, , desc]) => ({ name, address: desc, location: '', distance: 0 })));
-          setAmapMsg(
-            hits.length
-              ? `本地校园匹配 ${hits.length} 个（未填 Key）`
-              : '本地没有匹配，点「高德搜」联网查',
-          );
-          return;
-        }
-        localStorage.setItem('zua-amap-key', key);
-        setAmapBusy(true);
-        setAmapMsg('搜索中…');
-        try {
-          const response = await fetch('http://127.0.0.1:27127/zua-panel/amap/search', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ key, keywords: amapQuery.trim() }),
-            signal: AbortSignal.timeout(20000),
-          });
-          const raw = await response.text();
-          let payload = {};
-          try {
-            payload = JSON.parse(raw);
-          } catch {}
-          if (!response.ok) throw new Error(payload.error || raw.slice(0, 100) || `HTTP ${response.status}`);
-          const pois = Array.isArray(payload.pois) ? payload.pois : [];
-          setAmapResults(pois);
-          setAmapMsg(pois.length ? `找到 ${pois.length} 个结果（按距离排序）` : '没有搜到结果，换个关键词试试');
-        } catch (error) {
-          setAmapResults([]);
-          setAmapMsg(`搜索失败：${error.message || error}`);
-        } finally {
-          setAmapBusy(false);
-        }
-      };
-
-      const openMapSearch = (engine) => {
-        const query = amapQuery.trim();
-        if (!query) return;
-        const url =
-          engine === 'amap'
-            ? `https://uri.amap.com/search?keyword=${encodeURIComponent(query)}&city=${encodeURIComponent('郑州')}&src=zua&callnative=1`
-            : `https://map.baidu.com/search?query=${encodeURIComponent(query)}`;
-        let ok = false;
-        try {
-          ok = window.__zuaOpenInBrowser && window.__zuaOpenInBrowser(url);
-        } catch {}
-        if (!ok) copyText(url);
-      };
-
-      const openAmapNavigation = (place) => {
-        const location = String(place.location || '').trim();
-        if (!location) return;
-        const url = `https://uri.amap.com/marker?position=${location}&name=${encodeURIComponent(place.name || '地点')}&src=zua&coordinate=gaode&callnative=1`;
-        let ok = false;
-        try {
-          ok = window.__zuaOpenInBrowser && window.__zuaOpenInBrowser(url);
-        } catch {}
-        if (!ok) copyText(url);
-      };
 
       const linkRow = h(
         'div',
@@ -1242,113 +1142,6 @@ window.__ModuleLoader__.load({
             '点击在右侧内置浏览器打开新标签，不调用系统默认程序',
           ),
           linkRow,
-        ),
-        h(
-          'div',
-          null,
-          h('div', { style: sectionTitle }, '地图搜索'),
-          h(
-            'div',
-            { style: { ...card, display: 'flex', flexDirection: 'column', gap: '8px' } },
-            h(
-              'div',
-              { style: { display: 'flex', gap: '6px' } },
-              h('input', {
-                type: 'password',
-                value: amapKey,
-                onChange: (e) => setAmapKey(e.target.value),
-                placeholder: '高德 Web 服务 Key',
-                style: { ...inputStyle, flex: 1 },
-              }),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' },
-                  onClick: () => {
-                    localStorage.setItem('zua-amap-key', amapKey.trim());
-                    setAmapMsg(amapKey.trim() ? 'Key 已保存到本机' : '已清空 Key');
-                  },
-                },
-                '保存',
-              ),
-            ),
-            h(
-              'div',
-              { style: { display: 'flex', gap: '6px' } },
-              h('input', {
-                value: amapQuery,
-                onChange: (e) => setAmapQuery(e.target.value),
-                onKeyDown: (e) => {
-                  if (e.key === 'Enter') searchAmap();
-                },
-                placeholder: '搜地点，如「打印店」「近邻宝」',
-                style: { ...inputStyle, flex: 1 },
-              }),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' },
-                  disabled: amapBusy,
-                  onClick: searchAmap,
-                },
-                amapBusy ? '搜索中' : '搜索',
-              ),
-            ),
-            h(
-              'div',
-              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: { ...chipStyle, padding: '3px 8px', fontSize: '10px' },
-                  onClick: () => openMapSearch('amap'),
-                },
-                '高德搜',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: { ...chipStyle, padding: '3px 8px', fontSize: '10px' },
-                  onClick: () => openMapSearch('baidu'),
-                },
-                '百度搜',
-              ),
-              h('span', { style: { fontSize: '10px', opacity: 0.5 } }, '不填 Key 只搜校内地点；填 Key 搜周边'),
-            ),
-            amapMsg ? h('div', { style: { fontSize: '11px', opacity: 0.6 } }, amapMsg) : null,
-            amapResults.length
-              ? h(
-                  'div',
-                  { style: { display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflow: 'auto' } },
-                  amapResults.map((place, index) =>
-                    h(
-                      'div',
-                      {
-                        key: index,
-                        style: { borderTop: '.5px solid rgba(127,127,127,0.2)', paddingTop: '5px', fontSize: '11px' },
-                      },
-                      h('div', { style: { fontWeight: 600 } }, `${place.name || ''}${place.distance ? ` · ${place.distance >= 1000 ? (place.distance / 1000).toFixed(1) + 'km' : place.distance + 'm'}` : ''}`),
-                      h('div', { style: { opacity: 0.6 } }, `${place.address || ''}${place.tel ? ` · ${place.tel}` : ''}`),
-                      place.location
-                        ? h(
-                            'button',
-                            {
-                              type: 'button',
-                              style: { ...chipStyle, padding: '2px 8px', fontSize: '10px', marginTop: '3px' },
-                              onClick: () => openAmapNavigation(place),
-                            },
-                            '导航',
-                          )
-                        : null,
-                    ),
-                  ),
-                )
-              : null,
-          ),
         ),
         h(
           'div',
