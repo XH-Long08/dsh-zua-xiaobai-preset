@@ -438,13 +438,28 @@ async function handleBillsParse(ctx, req, res) {
   let run;
   try {
     run = await runVision(BILL_PROMPT, 12000);
-    if (!/\[[\s\S]*\]/.test(run.output)) run = await runVision(BILL_PROMPT, 20000);
+    if (!/\[[\s\S]*\]/.test(run.output)) {
+      run = await runVision(BILL_PROMPT + '\n最多提取 10 条，只输出 JSON 数组。', 20000);
+    }
   } catch (error) {
     return send(res, 502, { error: String(error?.message || error) });
   }
+  try {
+    await writeFile('C:/Users/13102/Desktop/白龍/dsh/.zua-panel-bills-llm.txt', run.output, 'utf8');
+  } catch {}
 
-  const text = run.output.replace(/```(?:json)?/gi, '').trim();
-  const arrayMatch = text.match(/\[[\s\S]*\]/);
+  let text = run.output.replace(/```(?:json)?/gi, '').trim();
+  let arrayMatch = text.match(/\[[\s\S]*\]/);
+  if (!arrayMatch) {
+    const objectMatch = text.match(/\{[\s\S]*\}/);
+    if (objectMatch) {
+      try {
+        const data = JSON.parse(objectMatch[0]);
+        const rows = Array.isArray(data) ? data : data.transactions || data.list || data.records;
+        if (Array.isArray(rows)) arrayMatch = [JSON.stringify(rows)];
+      } catch {}
+    }
+  }
   if (!arrayMatch) {
     return send(res, 200, {
       ok: true,
@@ -459,16 +474,30 @@ async function handleBillsParse(ctx, req, res) {
   } catch {
     return send(res, 200, { ok: true, transactions: [], limit: BILL_LIMIT, error: 'JSON 解析失败' });
   }
+  const normalizeDateValue = (value) => {
+    let text = String(value || '')
+      .replace(/年/g, '-')
+      .replace(/月/g, '-')
+      .replace(/日/g, '')
+      .replace(/[/.]/g, '-')
+      .replace(/-+$/, '')
+      .trim();
+    let match = text.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (match) return `${match[1]}-${String(match[2]).padStart(2, '0')}-${String(match[3]).padStart(2, '0')}`;
+    match = text.match(/^(\d{1,2})-(\d{1,2})$/);
+    if (match) return `${new Date().getFullYear()}-${String(match[1]).padStart(2, '0')}-${String(match[2]).padStart(2, '0')}`;
+    return text;
+  };
   const allowed = ['餐饮', '交通', '购物', '学习', '娱乐', '医疗', '住宿', '通讯', '其他'];
   const transactions = (Array.isArray(list) ? list : [])
     .map((item) => {
       const amount = Math.abs(Number(item.amount) || 0);
-      const date = String(item.date || '').replace(/[/.]/g, '-');
+      const category = String(item.category || '').replace(/\s/g, '');
       return {
-        date,
+        date: normalizeDateValue(item.date),
         amount: Math.round(amount * 100) / 100,
         desc: String(item.desc || '').trim() || '未备注',
-        category: allowed.includes(item.category) ? item.category : '其他',
+        category: allowed.includes(category) ? category : '其他',
       };
     })
     .filter((item) => item.amount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(item.date))
