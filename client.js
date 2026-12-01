@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({
+﻿window.__ModuleLoader__.load({
   id: '@local/dsh-zua-xiaobai-preset',
   factory(require) {
     const React = require('react');
@@ -948,11 +948,6 @@ window.__ModuleLoader__.load({
       const currentWeek = Math.max(1, Math.min(info.week, 19));
       const [timetable, setTimetable] = React.useState(loadTimetable);
       const [sheetWeek, setSheetWeek] = React.useState(loadWeek);
-      const [cxCookie, setCxCookie] = React.useState('');
-      const [cxItems, setCxItems] = React.useState([]);
-      const [cxText, setCxText] = React.useState('');
-      const [cxBusy, setCxBusy] = React.useState(false);
-      const [cxMsg, setCxMsg] = React.useState('');
       const [draft, setDraft] = React.useState('');
       const [msg, setMsg] = React.useState('');
       const [username, setUsername] = React.useState('');
@@ -1036,117 +1031,6 @@ window.__ModuleLoader__.load({
         .filter((c) => c.day === today && weekIncluded(c.weeks, filterWeek))
         .sort((a, b) => (parseInt(a.periods, 10) || 0) - (parseInt(b.periods, 10) || 0));
 
-
-      const cxCountdown = (deadline) => {
-        const diff = deadline - Date.now();
-        if (diff <= 0) return '已截止';
-        const days = Math.floor(diff / 86400000);
-        const hours = Math.floor((diff % 86400000) / 3600000);
-        return days > 0 ? `剩 ${days} 天 ${hours} 小时` : `剩 ${hours} 小时`;
-      };
-
-      const cxDateText = (deadline) => {
-        const date = new Date(deadline);
-        return `${date.getMonth() + 1}-${String(date.getDate()).padStart(2, '0')} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-      };
-
-      const fetchCx = async () => {
-        if (!cxCookie.trim()) {
-          setCxMsg('先粘贴学习通 Cookie');
-          return;
-        }
-        setCxBusy(true);
-        setCxMsg('拉取中…');
-        try {
-          const response = await fetch('http://127.0.0.1:27127/zua-panel/cx/fetch', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ cookie: cxCookie.trim() }),
-            signal: AbortSignal.timeout(60000),
-          });
-          const raw = await response.text();
-          let payload = {};
-          try {
-            payload = JSON.parse(raw);
-          } catch {}
-          if (!response.ok) throw new Error(payload.error || raw.slice(0, 120) || `HTTP ${response.status}`);
-          const items = Array.isArray(payload.items) ? payload.items : [];
-          setCxItems(items);
-          setCxMsg(
-            `已拉取 ${items.length} 条待办${payload.warnings && payload.warnings.length ? `（${payload.warnings.length} 门课程失败）` : ''}`,
-          );
-        } catch (error) {
-          setCxMsg(`拉取失败：${error.message || error}`);
-        } finally {
-          setCxBusy(false);
-        }
-      };
-
-      const parseCxText = () => {
-        const text = cxText.trim();
-        if (!text) return;
-        const now = new Date();
-        const items = [];
-        for (const rawLine of text.split(/\r?\n/)) {
-          const line = rawLine.trim();
-          if (!line) continue;
-          const full = line.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[ T](\d{1,2}):(\d{2}))?/);
-          const short = !full && line.match(/(\d{1,2})[-/.](\d{1,2})\s+(\d{1,2}):(\d{2})/);
-          if (!full && !short) continue;
-          let deadline;
-          let title;
-          if (full) {
-            deadline = new Date(Number(full[1]), Number(full[2]) - 1, Number(full[3]), Number(full[4] || 23), Number(full[5] || 59)).getTime();
-            title = (line.slice(0, full.index) || '待办').trim();
-          } else {
-            deadline = new Date(now.getFullYear(), Number(short[1]) - 1, Number(short[2]), Number(short[3]), Number(short[4])).getTime();
-            title = (line.slice(0, short.index) || '待办').trim();
-          }
-          if (Number.isFinite(deadline)) items.push({ type: '作业', course: '', title, deadline });
-        }
-        if (!items.length) {
-          setCxMsg('没解析到日期，格式示例：高数作业 2026-12-05 23:59');
-          return;
-        }
-        setCxItems((prev) => [...prev, ...items].sort((a, b) => a.deadline - b.deadline));
-        setCxText('');
-        setCxMsg(`已导入 ${items.length} 条`);
-      };
-
-      const exportCxIcs = () => {
-        if (!cxItems.length) {
-          setCxMsg('没有可导出的待办');
-          return;
-        }
-        const pad = (n) => String(n).padStart(2, '0');
-        const fmt = (ms) => {
-          const d = new Date(ms);
-          return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}T${pad(d.getHours())}${pad(d.getMinutes())}00`;
-        };
-        const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//zua//chaoxing//CN', 'CALSCALE:GREGORIAN'];
-        for (const item of cxItems) {
-          lines.push('BEGIN:VEVENT');
-          lines.push(`UID:${item.deadline}-${Math.random().toString(36).slice(2, 8)}@zua`);
-          lines.push(`DTSTAMP:${fmt(Date.now())}`);
-          lines.push(`DTSTART:${fmt(item.deadline - 30 * 60000)}`);
-          lines.push(`DTEND:${fmt(item.deadline)}`);
-          lines.push(`SUMMARY:${item.type}：${item.title || '待办'}${item.course ? '（' + item.course + '）' : ''}`);
-          lines.push('BEGIN:VALARM');
-          lines.push('TRIGGER:-PT2H');
-          lines.push('ACTION:DISPLAY');
-          lines.push('DESCRIPTION:截止提醒');
-          lines.push('END:VALARM');
-          lines.push('END:VEVENT');
-        }
-        lines.push('END:VCALENDAR');
-        const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = '学习通待办.ics';
-        a.click();
-        URL.revokeObjectURL(url);
-      };
 
       const linkRow = h(
         'div',
@@ -1262,97 +1146,6 @@ window.__ModuleLoader__.load({
             '点击在右侧内置浏览器打开新标签，不调用系统默认程序',
           ),
           linkRow,
-        ),
-        h(
-          'div',
-          null,
-          h('div', { style: sectionTitle }, '学习通待办'),
-          h(
-            'div',
-            { style: { ...card, display: 'flex', flexDirection: 'column', gap: '8px' } },
-            h('textarea', {
-              rows: 2,
-              value: cxCookie,
-              onChange: (e) => setCxCookie(e.target.value),
-              placeholder: '粘贴学习通 Cookie（只存内存，不写本机）',
-              style: { ...inputStyle, resize: 'vertical' },
-            }),
-            h(
-              'div',
-              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' },
-                  disabled: cxBusy,
-                  onClick: fetchCx,
-                },
-                cxBusy ? '拉取中…' : '拉取待办',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' },
-                  onClick: exportCxIcs,
-                },
-                '导出日历',
-              ),
-              h(
-                'button',
-                {
-                  type: 'button',
-                  style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' },
-                  onClick: () => {
-                    setCxItems([]);
-                    setCxMsg('已清空列表');
-                  },
-                },
-                '清空',
-              ),
-            ),
-            h('textarea', {
-              rows: 2,
-              value: cxText,
-              onChange: (e) => setCxText(e.target.value),
-              placeholder: '手动粘贴：高数作业 2026-12-05 23:59',
-              style: { ...inputStyle, resize: 'vertical' },
-            }),
-            h(
-              'button',
-              { type: 'button', style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' }, onClick: parseCxText },
-              '手动导入',
-            ),
-            cxMsg ? h('div', { style: { fontSize: '11px', opacity: 0.6 } }, cxMsg) : null,
-            cxItems.length
-              ? h(
-                  'div',
-                  { style: { display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '240px', overflow: 'auto' } },
-                  cxItems.map((item, index) => {
-                    const diff = item.deadline - Date.now();
-                    const color = diff <= 0 ? '#c0392b' : diff < 86400000 ? '#d9534f' : diff < 3 * 86400000 ? '#e08a00' : 'inherit';
-                    return h(
-                      'div',
-                      {
-                        key: index,
-                        style: { borderTop: '.5px solid rgba(127,127,127,0.2)', paddingTop: '5px', fontSize: '11px' },
-                      },
-                      h(
-                        'div',
-                        { style: { fontWeight: 600, color } },
-                        `[${item.type}] ${item.title}${item.course ? `（${item.course}）` : ''}`,
-                      ),
-                      h(
-                        'div',
-                        { style: { opacity: 0.65, color } },
-                        `${cxDateText(item.deadline)} · ${cxCountdown(item.deadline)}`,
-                      ),
-                    );
-                  }),
-                )
-              : null,
-          ),
         ),
         h(
           'div',
