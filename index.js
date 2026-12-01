@@ -1,4 +1,4 @@
-﻿import { Buffer } from 'node:buffer';
+import { Buffer } from 'node:buffer';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
@@ -334,6 +334,108 @@ async function llmParse(ctx, text) {
   }
 }
 
+const CX_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36';
+
+async function cxJson(url, cookie) {
+  const response = await fetch(url, {
+    headers: { 'user-agent': CX_UA, cookie, accept: 'application/json, text/plain, */*' },
+    redirect: 'manual',
+    signal: AbortSignal.timeout(12000),
+  });
+  if (response.status !== 200) return { error: `HTTP ${response.status}` };
+  const text = await response.text();
+  try {
+    return { data: JSON.parse(text) };
+  } catch {
+    return { error: 'not json' };
+  }
+}
+
+function cxNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+
+async function fetchChaoxing(cookie) {
+  const warnings = [];
+  const courses = [];
+  const list = await cxJson('https://mooc1-api.chaoxing.com/mycourse/backclazzdata?view=json&rss=1', cookie);
+  if (list.error) return { error: `课程列表拉取失败（${list.error}），Cookie 可能已过期` };
+  const channels = list.data?.channelList || [];
+  for (const channel of channels) {
+    const content = channel?.content || {};
+    const data = content?.course?.data;
+    const classId = content?.id || channel?.classId || '';
+    if (!Array.isArray(data)) continue;
+    for (const course of data) {
+      courses.push({ courseId: String(course?.id || ''), classId: String(classId), name: String(course?.name || '课程') });
+    }
+  }
+  if (!courses.length) return { error: '没有解析到课程，请确认已登录学习通并复制完整 Cookie' };
+
+  const items = [];
+  for (const course of courses.slice(0, 12)) {
+    if (!course.courseId) continue;
+    const params = `classId=${encodeURIComponent(course.classId)}&courseId=${encodeURIComponent(course.courseId)}&isdisplaytable=2&mooc=1&view=json`;
+    const work = await cxJson(`https://mooc1-api.chaoxing.com/work/getAllWork?${params}`, cookie);
+    if (work.error) {
+      warnings.push(`${course.name} 作业：${work.error}`);
+    } else {
+      const rows = work.data?.workList || work.data?.data?.workList || [];
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const deadline = cxNumber(row?.endTime || row?.end_time);
+        if (!deadline) continue;
+        items.push({
+          type: '作业',
+          course: course.name,
+          title: String(row?.name || row?.title || '作业'),
+          deadline,
+        });
+      }
+    }
+    const exam = await cxJson(
+      `https://mooc1-api.chaoxing.com/exam/test/exam-list?classId=${encodeURIComponent(course.classId)}&courseId=${encodeURIComponent(course.courseId)}`,
+      cookie,
+    );
+    if (!exam.error) {
+      const rows = exam.data?.examList || exam.data?.data?.examList || [];
+      for (const row of Array.isArray(rows) ? rows : []) {
+        const deadline = cxNumber(row?.endTime || row?.startTime || row?.examEndTime);
+        if (!deadline) continue;
+        items.push({
+          type: '考试',
+          course: course.name,
+          title: String(row?.name || row?.title || '考试'),
+          deadline,
+        });
+      }
+    }
+  }
+  items.sort((a, b) => a.deadline - b.deadline);
+  return { courses: courses.length, items, warnings };
+}
+
+async function handleChaoxing(req, res) {
+  if (req.method === 'OPTIONS') return send(res, 204, {});
+  if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
+  let body;
+  try {
+    body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8'));
+  } catch {
+    return send(res, 400, { error: 'invalid json' });
+  }
+  const cookie = String(body.cookie || '').trim();
+  if (!cookie || cookie.length < 20) return send(res, 400, { error: 'cookie required' });
+  try {
+    const result = await fetchChaoxing(cookie);
+    if (result.error) return send(res, 400, result);
+    return send(res, 200, { ok: true, ...result });
+  } catch (error) {
+    return send(res, 502, { error: String(error?.message || error) });
+  }
+}
+
 async function loginJw(ctx, username, password, requestedWeek = 0) {
   jw.cookies.clear();
   jw.loggedIn = false;
@@ -462,6 +564,14 @@ export function apply(ctx) {
   try {
     const server = createServer((req, res) => {
       console.log('[zua-panel]', req.method, req.url);
+      if (req.url && req.url.startsWith('/zua-panel/cx/')) {
+        Promise.resolve(handleChaoxing(req, res)).catch((error) => {
+          try {
+            send(res, 500, { error: String(error?.message || error) });
+          } catch {}
+        });
+        return;
+      }
       if (req.url && req.url.startsWith('/zua-panel/jw/')) {
         Promise.resolve(handleJw(ctx, req, res)).catch((error) => {
           try {
