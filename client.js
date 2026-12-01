@@ -1,4 +1,4 @@
-﻿window.__ModuleLoader__.load({
+window.__ModuleLoader__.load({
   id: '@local/dsh-zua-xiaobai-preset',
   factory(require) {
     const React = require('react');
@@ -160,6 +160,23 @@
         }
       } catch {}
       return false;
+    }
+
+    async function downscale(dataUrl, maxWidth) {
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error('图片解码失败'));
+        image.src = dataUrl;
+      });
+      if (img.width <= maxWidth) return dataUrl;
+      const scale = maxWidth / img.width;
+      const canvas = document.createElement('canvas');
+      canvas.width = maxWidth;
+      canvas.height = Math.round(img.height * scale);
+      const context = canvas.getContext('2d');
+      context.drawImage(img, 0, 0, canvas.width, canvas.height);
+      return canvas.toDataURL('image/jpeg', 0.85);
     }
 
     const card = {
@@ -388,6 +405,7 @@
     }
 
     const BILL_KEY = 'zua-bills-v1';
+    const BILL_LIMIT = 20;
     const BILL_CATEGORIES = ['餐饮', '交通', '购物', '学习', '娱乐', '医疗', '住宿', '通讯', '其他'];
     const CATEGORY_RULES = [
       ['餐饮', /饭|餐|食堂|外卖|美团|饿了么|奶茶|咖啡|肯德基|麦当劳|瑞幸|蜜雪|烧烤|火锅|面|粉|小吃/],
@@ -457,6 +475,9 @@
       const [desc, setDesc] = React.useState('');
       const [category, setCategory] = React.useState('auto');
       const [msg, setMsg] = React.useState('');
+      const [shot, setShot] = React.useState('');
+      const [busy, setBusy] = React.useState(false);
+      const fileRef = React.useRef(null);
 
       const update = (list) => {
         setBills(list);
@@ -505,6 +526,53 @@
           a.click();
           URL.revokeObjectURL(url);
         } catch {}
+      };
+
+      const parseBillImage = async (file) => {
+        setBusy(true);
+        setMsg(`正在识别（最多 ${BILL_LIMIT} 条）…`);
+        try {
+          const dataUrl = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('读取图片失败'));
+            reader.readAsDataURL(file);
+          });
+          const small = await downscale(dataUrl, 1600);
+          setShot(small);
+          const response = await fetch('http://127.0.0.1:27127/zua-panel/bills/parse', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ dataUrl: small }),
+            signal: AbortSignal.timeout(180000),
+          });
+          const raw = await response.text();
+          let payload = {};
+          try {
+            payload = JSON.parse(raw);
+          } catch {}
+          if (!response.ok) throw new Error(payload.error || raw.slice(0, 120) || `HTTP ${response.status}`);
+          const list = Array.isArray(payload.transactions) ? payload.transactions : [];
+          if (!list.length) throw new Error(payload.error || '没识别到支出记录');
+          const added = list
+            .slice(0, BILL_LIMIT)
+            .map((item, index) => ({
+              id: `${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+              date: normalizeDate(item.date) || todayISO(),
+              amount: Math.abs(Number(item.amount) || 0),
+              desc: item.desc || '未备注',
+              category: BILL_CATEGORIES.includes(item.category) ? item.category : guessCategory(item.desc),
+            }))
+            .filter((item) => item.amount > 0);
+          if (!added.length) throw new Error('识别结果没有有效金额');
+          update([...added, ...bills]);
+          const over = payload.truncated || list.length > BILL_LIMIT;
+          setMsg(`已导入 ${added.length} 笔${over ? `（超过 ${BILL_LIMIT} 条，只取前 ${BILL_LIMIT} 条）` : ''}`);
+        } catch (error) {
+          setMsg(`识别失败：${error && error.message ? error.message : error}`);
+        } finally {
+          setBusy(false);
+        }
       };
 
       const monthBills = bills.filter((b) => monthOf(b.date) === month);
@@ -577,6 +645,48 @@
             h('button', { type: 'button', style: btnStyle, onClick: () => { update([]); setMsg('已清空'); } }, '清空全部'),
           ),
           msg ? h('div', { style: { fontSize: '11px', opacity: 0.7 } }, msg) : null,
+        ),
+        h(
+          'div',
+          { style: { ...card, display: 'flex', flexDirection: 'column', gap: '8px' } },
+          h('div', { style: sectionTitle }, '截图导入账单'),
+          h('input', {
+            ref: fileRef,
+            type: 'file',
+            accept: 'image/*',
+            style: { display: 'none' },
+            onChange: (event) => {
+              const file = event.target.files && event.target.files[0];
+              if (file) parseBillImage(file);
+              event.target.value = '';
+            },
+          }),
+          h(
+            'div',
+            { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+            h(
+              'button',
+              {
+                type: 'button',
+                style: btnStyle,
+                disabled: busy,
+                onClick: () => fileRef.current && fileRef.current.click(),
+              },
+              busy ? '识别中…' : '选择账单截图',
+            ),
+            shot
+              ? h('img', {
+                  src: shot,
+                  alt: '账单截图',
+                  style: { maxHeight: '110px', borderRadius: '8px', border: '.5px solid rgba(127,127,127,0.25)' },
+                })
+              : null,
+          ),
+          h(
+            'div',
+            { style: { fontSize: '11px', opacity: 0.6 } },
+            `一次最多识别 ${BILL_LIMIT} 条支付记录；超出部分只取前 ${BILL_LIMIT} 条，可多次导入。`,
+          ),
         ),
         h(
           'div',
