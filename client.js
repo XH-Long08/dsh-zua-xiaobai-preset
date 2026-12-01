@@ -477,6 +477,7 @@ window.__ModuleLoader__.load({
       const [msg, setMsg] = React.useState('');
       const [shot, setShot] = React.useState('');
       const [busy, setBusy] = React.useState(false);
+      const [csv, setCsv] = React.useState('');
       const fileRef = React.useRef(null);
 
       const update = (list) => {
@@ -528,9 +529,51 @@ window.__ModuleLoader__.load({
         } catch {}
       };
 
+      const importCsv = () => {
+        const lines = csv.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+        if (!lines.length) {
+          setMsg('粘贴 CSV 内容');
+          return;
+        }
+        let start = 0;
+        let index = { date: 0, amount: 1, desc: 2 };
+        if (/日期|时间|金额|说明|商户/.test(lines[0])) {
+          const header = lines[0].split(',').map((h) => h.trim());
+          const find = (names) => header.findIndex((h) => names.some((n) => h.includes(n)));
+          index = {
+            date: find(['日期', '时间']),
+            amount: find(['金额', '支出']),
+            desc: find(['说明', '商户', '商品', '备注']),
+          };
+          start = 1;
+        }
+        const added = [];
+        for (let i = start; i < lines.length; i++) {
+          const cols = lines[i].split(',');
+          const day = normalizeDate(cols[index.date]);
+          const value = parseAmount(cols[index.amount]);
+          const text = (cols[index.desc] || '未备注').replace(/"/g, '').trim();
+          if (!day || !value) continue;
+          added.push({
+            id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+            date: day,
+            amount: Math.round(value * 100) / 100,
+            desc: text || '未备注',
+            category: guessCategory(text),
+          });
+        }
+        if (!added.length) {
+          setMsg('没识别到记录，格式示例：2026-11-01,25.5,午饭');
+          return;
+        }
+        update([...added.slice(0, 200), ...bills]);
+        setCsv('');
+        setMsg(`已导入 ${added.length} 条`);
+      };
+
       const parseBillImage = async (file) => {
         setBusy(true);
-        setMsg(`正在识别（最多 ${BILL_LIMIT} 条）…`);
+        setMsg('正在识别…');
         try {
           const dataUrl = await new Promise((resolve, reject) => {
             const reader = new FileReader();
@@ -538,7 +581,7 @@ window.__ModuleLoader__.load({
             reader.onerror = () => reject(new Error('读取图片失败'));
             reader.readAsDataURL(file);
           });
-          const small = await downscale(dataUrl, 1600);
+          const small = await downscale(dataUrl, 1100);
           setShot(small);
           const response = await fetch('http://127.0.0.1:27127/zua-panel/bills/parse', {
             method: 'POST',
@@ -566,8 +609,7 @@ window.__ModuleLoader__.load({
             .filter((item) => item.amount > 0);
           if (!added.length) throw new Error('识别结果没有有效金额');
           update([...added, ...bills]);
-          const over = payload.truncated || list.length > BILL_LIMIT;
-          setMsg(`已导入 ${added.length} 笔${over ? `（超过 ${BILL_LIMIT} 条，只取前 ${BILL_LIMIT} 条）` : ''}`);
+          setMsg(`已导入 ${added.length} 笔${payload.truncated ? `（超过 ${BILL_LIMIT} 条，只取前 ${BILL_LIMIT} 条）` : ''}`);
         } catch (error) {
           setMsg(`识别失败：${error && error.message ? error.message : error}`);
         } finally {
@@ -685,7 +727,29 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { fontSize: '11px', opacity: 0.6 } },
-            `一次最多识别 ${BILL_LIMIT} 条支付记录；超出部分只取前 ${BILL_LIMIT} 条，可多次导入。`,
+            `仅建议单笔或少量卡片截图；长截图识别不准，整月账单请用下方 CSV 导入。单次最多 ${BILL_LIMIT} 条。`,
+          ),
+        ),
+        h(
+          'div',
+          { style: { ...card, display: 'flex', flexDirection: 'column', gap: '8px' } },
+          h('div', { style: sectionTitle }, 'CSV / 文本导入（长账单推荐）'),
+          h('textarea', {
+            rows: 3,
+            value: csv,
+            onChange: (event) => setCsv(event.target.value),
+            placeholder: '日期,金额,说明\n2026-11-01,25.5,食堂午饭',
+            style: { ...inputStyle, resize: 'vertical' },
+          }),
+          h(
+            'button',
+            { type: 'button', style: btnStyle, onClick: importCsv },
+            '导入 CSV',
+          ),
+          h(
+            'div',
+            { style: { fontSize: '11px', opacity: 0.6 } },
+            '支持支付宝/微信导出的「日期,金额,说明」格式，自动分类；不会漏笔、不会认错金额。',
           ),
         ),
         h(

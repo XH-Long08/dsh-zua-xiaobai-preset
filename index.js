@@ -335,16 +335,21 @@ async function llmParse(ctx, text) {
 }
 
 const BILL_LIMIT = 20;
-const BILL_PROMPT = `你是账单识别助手。截图可能是支付宝、微信、银行或校园卡的支付记录列表。
-请提取其中所有【支出】记录，只输出一个 JSON 数组，不要输出解释或 Markdown 代码块：
+const BILL_TODAY = () => {
+  const now = new Date();
+  const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()];
+  return `${now.getFullYear()}年${now.getMonth() + 1}月${now.getDate()}日（周${week}）`;
+};
+const BILL_PROMPT = `你是账单识别助手。截图是微信/支付宝的支付记录卡片流，一屏可能包含多笔消费。
+今天是 ${BILL_TODAY()}。请提取其中所有【支出】记录，只输出一个 JSON 数组，不要输出解释或 Markdown 代码块：
 [{"date":"2026-11-27","amount":25.5,"desc":"食堂午饭","category":"餐饮"}]
 规则：
-1. 只保留支出，忽略收入、退款、转账到本人账户。
+1. 只保留支出（付款、消费）。退款到账、收款入账、转账、还款、红包收入都忽略。
 2. amount 用正数，不要带货币符号。
-3. date 用 YYYY-MM-DD；截图只有月-日时补当前年份（2026）。
-4. desc 是商户/商品/备注原文，尽量简短，不要猜。
-5. category 只能取：餐饮、交通、购物、学习、娱乐、医疗、住宿、通讯、其他。
-6. 最多提取 ${BILL_LIMIT} 条，按截图从上到下取；看不清或不确定的记录直接跳过，不要编造。`;
+3. date 用 YYYY-MM-DD。绝对日期直接用；相对日期按今天推算：昨天=今天-1，周一=最近的周一；只有时间没有日期时用今天。
+4. desc 取卡片里的商户名（如「淘宝平台商户」「食趣便利」「拼多多」），不要写「使用零钱支付」这类说明。
+5. category 只能取：餐饮、交通、购物、学习、娱乐、医疗、住宿、通讯、其他；不确定就「其他」。
+6. 最多提取 ${BILL_LIMIT} 条，按从上到下顺序；看不清的记录跳过，不要编造。`;
 
 async function pickVisionModel(ctx) {
   const llm = ctx.get('llm');
@@ -489,18 +494,21 @@ async function handleBillsParse(ctx, req, res) {
     return text;
   };
   const allowed = ['餐饮', '交通', '购物', '学习', '娱乐', '医疗', '住宿', '通讯', '其他'];
+  const today = new Date();
+  const todayText = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   const transactions = (Array.isArray(list) ? list : [])
     .map((item) => {
       const amount = Math.abs(Number(item.amount) || 0);
       const category = String(item.category || '').replace(/\s/g, '');
+      const date = normalizeDateValue(item.date);
       return {
-        date: normalizeDateValue(item.date),
+        date: /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : todayText,
         amount: Math.round(amount * 100) / 100,
         desc: String(item.desc || '').trim() || '未备注',
         category: allowed.includes(category) ? category : '其他',
       };
     })
-    .filter((item) => item.amount > 0 && /^\d{4}-\d{2}-\d{2}$/.test(item.date))
+    .filter((item) => item.amount > 0)
     .slice(0, BILL_LIMIT);
 
   send(res, 200, { ok: true, transactions, limit: BILL_LIMIT, truncated: (Array.isArray(list) ? list.length : 0) > BILL_LIMIT });
