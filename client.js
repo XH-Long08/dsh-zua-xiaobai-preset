@@ -1,4 +1,4 @@
-﻿window.__ModuleLoader__.load({
+window.__ModuleLoader__.load({
   id: '@local/dsh-zua-xiaobai-preset',
   factory(require) {
     const React = require('react');
@@ -792,8 +792,12 @@
           ),
           h(
             'div',
-            { style: { fontSize: '11px', opacity: 0.6 } },
-            '支持支付宝/微信导出的「日期,金额,说明」格式，自动分类；不会漏笔、不会认错金额。',
+            { style: { fontSize: '11px', opacity: 0.65, lineHeight: 1.6, marginTop: '2px', whiteSpace: 'pre-wrap' } },
+            '导出方法：\n' +
+              '微信：我 → 服务 → 钱包 → 账单 → 右上角「…」→ 下载账单 → 用于个人对账 → 填邮箱（解压密码在「微信支付」消息里）。\n' +
+              '支付宝：我的 → 账单 → 右上角「…」→ 开具交易流水证明 → 填邮箱（解压密码短信发送）。\n' +
+              '把解压后的 CSV 用记事本/Excel 打开，全选复制，粘贴到上方输入框，点「导入 CSV」。\n' +
+              '只导入支出，收入/不计收支行会自动跳过；金额带 ¥ 也能识别。',
           ),
         ),
         h(
