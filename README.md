@@ -114,6 +114,10 @@ git clone https://github.com/XH-Long08/dsh-zua-xiaobai-preset.git
 - 本包需要 DSH 0.2 及以上版本；安装会执行 npm 包安装与插件激活，需要 Full 权限。
 - 与学校官方无关，仅供学习与校园信息查询使用。
 
+## 反馈
+
+建议、问题、功能需求请发邮件至 **13102787560@163.com**，或在 [Issues](https://github.com/XH-Long08/dsh-zua-xiaobai-preset/issues) 提交。
+
 ## 许可
 
 MIT
