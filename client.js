@@ -179,6 +179,36 @@ window.__ModuleLoader__.load({
       return canvas.toDataURL('image/jpeg', 0.85);
     }
 
+    async function sliceImage(dataUrl, maxWidth = 1000, sliceHeight = 1400, overlap = 120) {
+      const img = await new Promise((resolve, reject) => {
+        const image = new Image();
+        image.onload = () => resolve(image);
+        image.onerror = () => reject(new Error('图片解码失败'));
+        image.src = dataUrl;
+      });
+      const scale = Math.min(1, maxWidth / img.width);
+      const width = Math.round(img.width * scale);
+      const height = Math.round(img.height * scale);
+      const full = document.createElement('canvas');
+      full.width = width;
+      full.height = height;
+      full.getContext('2d').drawImage(img, 0, 0, width, height);
+      if (height <= sliceHeight + overlap) return [full.toDataURL('image/jpeg', 0.85)];
+      const slices = [];
+      const step = sliceHeight - overlap;
+      for (let y = 0; y < height; y += step) {
+        const h = Math.min(sliceHeight, height - y);
+        if (h < 150 && slices.length) break;
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = h;
+        canvas.getContext('2d').drawImage(full, 0, y, width, h, 0, 0, width, h);
+        slices.push(canvas.toDataURL('image/jpeg', 0.85));
+        if (y + h >= height) break;
+      }
+      return slices;
+    }
+
     const card = {
       background: 'var(--dsw-alias-bg-layer-1, rgba(127,127,127,0.06))',
       border: '.5px solid var(--dsw-alias-border-l3, rgba(127,127,127,0.22))',
@@ -625,35 +655,74 @@ window.__ModuleLoader__.load({
             reader.onerror = () => reject(new Error('读取图片失败'));
             reader.readAsDataURL(file);
           });
-          const small = await downscale(dataUrl, 1100);
-          setShot(small);
-          const response = await fetch('http://127.0.0.1:27127/zua-panel/bills/parse', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ dataUrl: small }),
-            signal: AbortSignal.timeout(180000),
-          });
-          const raw = await response.text();
-          let payload = {};
-          try {
-            payload = JSON.parse(raw);
-          } catch {}
-          if (!response.ok) throw new Error(payload.error || raw.slice(0, 120) || `HTTP ${response.status}`);
-          const list = Array.isArray(payload.transactions) ? payload.transactions : [];
-          if (!list.length) throw new Error(payload.error || '没识别到支出记录');
-          const added = list
-            .slice(0, BILL_LIMIT)
-            .map((item, index) => ({
-              id: `${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
-              date: normalizeDate(item.date) || todayISO(),
-              amount: Math.abs(Number(item.amount) || 0),
-              desc: item.desc || '未备注',
-              category: BILL_CATEGORIES.includes(item.category) ? item.category : guessCategory(item.desc),
-            }))
-            .filter((item) => item.amount > 0);
-          if (!added.length) throw new Error('识别结果没有有效金额');
-          update([...added, ...bills]);
-          setMsg(`已导入 ${added.length} 笔${payload.truncated ? `（超过 ${BILL_LIMIT} 条，只取前 ${BILL_LIMIT} 条）` : ''}`);
+          const slices = await sliceImage(dataUrl);
+          setShot(slices[0] || '');
+          const collected = [];
+          let lastError = '';
+          for (let i = 0; i < slices.length; i++) {
+            setMsg(`OCR 识别中 ${i + 1}/${slices.length}…`);
+            try {
+              const response = await fetch('http://127.0.0.1:27127/zua-panel/bills/parse', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ mode: 'ocr', dataUrl: slices[i] }),
+                signal: AbortSignal.timeout(180000),
+              });
+              const raw = await response.text();
+              let payload = {};
+              try {
+                payload = JSON.parse(raw);
+              } catch {}
+              if (!response.ok) throw new Error(payload.error || raw.slice(0, 120) || `HTTP ${response.status}`);
+              if (payload.error) lastError = payload.error;
+              const list = Array.isArray(payload.transactions) ? payload.transactions : [];
+              collected.push(...list);
+            } catch (error) {
+              lastError = error && error.message ? error.message : String(error);
+            }
+          }
+
+          let list = collected;
+          if (!list.length) {
+            const response = await fetch('http://127.0.0.1:27127/zua-panel/bills/parse', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ dataUrl: await downscale(dataUrl, 1100) }),
+              signal: AbortSignal.timeout(180000),
+            });
+            const raw = await response.text();
+            let payload = {};
+            try {
+              payload = JSON.parse(raw);
+            } catch {}
+            if (!response.ok) throw new Error(payload.error || raw.slice(0, 120) || `HTTP ${response.status}`);
+            if (payload.error) lastError = payload.error;
+            list = Array.isArray(payload.transactions) ? payload.transactions : [];
+          }
+
+          if (!list.length) throw new Error(lastError || '没识别到支出记录');
+          const seen = new Set();
+          const added = [];
+          for (const item of list) {
+            const date = normalizeDate(item.date) || todayISO();
+            const amount = Math.abs(Number(item.amount) || 0);
+            const desc = item.desc || '未备注';
+            if (!amount) continue;
+            const key = `${amount}|${desc}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            added.push({
+              id: `${Date.now()}-${seen.size}-${Math.random().toString(36).slice(2, 6)}`,
+              date,
+              amount,
+              desc,
+              category: BILL_CATEGORIES.includes(item.category) ? item.category : guessCategory(desc),
+            });
+          }
+          if (!added.length) throw new Error(lastError || '识别结果没有有效金额');
+          const kept = added.slice(0, BILL_LIMIT);
+          update([...kept, ...bills]);
+          setMsg(`已导入 ${kept.length} 笔${added.length > BILL_LIMIT ? `（超过 ${BILL_LIMIT} 条，只取前 ${BILL_LIMIT} 条）` : ''}`);
         } catch (error) {
           setMsg(`识别失败：${error && error.message ? error.message : error}`);
         } finally {
@@ -771,7 +840,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { fontSize: '11px', opacity: 0.6 } },
-            `仅建议单笔或少量卡片截图；长截图识别不准，整月账单请用下方 CSV 导入。单次最多 ${BILL_LIMIT} 条。`,
+            `支持微信/支付宝长截图：自动切片后先 OCR 逐行转写，再解析金额/商户/日期。单次最多 ${BILL_LIMIT} 条；整月账单仍建议用下方 CSV，最准。`,
           ),
         ),
         h(

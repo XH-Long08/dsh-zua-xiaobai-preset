@@ -335,6 +335,96 @@ async function llmParse(ctx, text) {
 }
 
 const BILL_LIMIT = 20;
+const OCR_PROMPT = `逐行转写图片中的所有文字，保持从上到下的顺序，不要翻译、不要解释、不要补充。
+金额、日期、商户名尽量按原样写；看不清的字用「?」代替，不要猜。`;
+
+function ocrLines(text) {
+  const trimmed = String(text || '').trim();
+  if (trimmed.startsWith('[')) {
+    try {
+      const data = JSON.parse(trimmed);
+      if (Array.isArray(data)) return data.map((item) => String(item || '').trim()).filter(Boolean);
+    } catch {}
+  }
+  return trimmed.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+
+function ocrDate(line, now) {
+  const pad = (n) => String(n).padStart(2, '0');
+  const toISO = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  let day = base;
+  const relative = line.match(/今天|昨天|前天|周([一二三四五六日天])/);
+  if (relative) {
+    if (relative[0] === '昨天') day = new Date(base.getTime() - 86400000);
+    else if (relative[0] === '前天') day = new Date(base.getTime() - 2 * 86400000);
+    else if (relative[1]) {
+      const target = '一二三四五六日天'.indexOf(relative[1]) + 1;
+      const weekday = base.getDay() === 0 ? 7 : base.getDay();
+      const diff = (weekday - target + 7) % 7;
+      day = new Date(base.getTime() - diff * 86400000);
+    }
+  }
+  const time = line.match(/(上午|下午|晚上|凌晨)?\s*(\d{1,2}):(\d{2})/);
+  let hours = 0;
+  let minutes = 0;
+  if (time) {
+    hours = Number(time[2]);
+    minutes = Number(time[3]);
+    if ((time[1] === '下午' || time[1] === '晚上') && hours < 12) hours += 12;
+    if (time[1] === '凌晨' && hours === 12) hours = 0;
+    if (time[1] === '上午' && hours === 12) hours = 0;
+  }
+  return { date: toISO(day), time: `${pad(hours)}:${pad(minutes)}`, hasTime: Boolean(time) };
+}
+
+function parseOcrBill(text) {
+  const lines = ocrLines(text);
+  const now = new Date();
+  const rows = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const amountMatch =
+      line.match(/^[¥￥]\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*$/) ||
+      line.match(/^([0-9]{1,6}(?:\.[0-9]{1,2})?)$/);
+    if (!amountMatch) continue;
+    const prev1 = lines[i - 1] || '';
+    const prev2 = lines[i - 2] || '';
+    const prev3 = lines[i - 3] || '';
+    if (/退款金额|收款金额|收款入账|退款到账/.test(prev1)) continue;
+    if (/退款到账通知|你有一笔收款入账/.test(prev1) || /退款到账通知|你有一笔收款入账/.test(prev2) || /退款到账通知|你有一笔收款入账/.test(prev3)) continue;
+    if (/退款|收款|入账|转账|还款|收益/.test(prev1)) continue;
+    const amount = Number(amountMatch[1].replace(/,/g, ''));
+    if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) continue;
+
+    let merchant = '';
+    for (let j = i - 1; j >= Math.max(0, i - 5); j--) {
+      const candidate = lines[j];
+      if (!candidate) continue;
+      if (/^[¥￥]|使用|支付|零钱|银行卡|余额|账单|详情|退款|收款|入账|时间|金额|商品|单号|今天|昨天|前天|周[一二三四五六日天]|\d{1,2}:\d{2}/.test(candidate)) continue;
+      merchant = candidate.replace(/^[\s·]+|[\s·]+$/g, '');
+      break;
+    }
+    merchant = merchant.replace(/^.{1,2}\s+(?=\S{2,})/, '').trim();
+
+    let date = '';
+    let time = '';
+    for (let j = Math.max(0, i - 4); j <= Math.min(lines.length - 1, i + 3); j++) {
+      if (j === i) continue;
+      if (/今天|昨天|前天|周[一二三四五六日天]|上午|下午|晚上|凌晨|\d{1,2}:\d{2}/.test(lines[j])) {
+        const parsed = ocrDate(lines[j], now);
+        date = parsed.date;
+        time = parsed.time;
+        break;
+      }
+    }
+    const pad = (n) => String(n).padStart(2, '0');
+    if (!date) date = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    rows.push({ date, time, amount: Math.round(amount * 100) / 100, desc: merchant || '未备注' });
+  }
+  return rows;
+}
+
 const BILL_TODAY = () => {
   const now = new Date();
   const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()];
@@ -442,6 +532,30 @@ async function handleBillsParse(ctx, req, res) {
 
   let run;
   try {
+    if (body.mode === 'ocr') {
+      run = await runVision(OCR_PROMPT, 6000);
+      const parsedRows = parseOcrBill(run.output);
+      const categories = ['餐饮', '交通', '购物', '学习', '娱乐', '医疗', '住宿', '通讯', '其他'];
+      const guess = (desc) => {
+        const rules = [
+          ['餐饮', /饭|餐|食堂|外卖|奶茶|咖啡|小吃|便利|零食/],
+          ['交通', /地铁|公交|打车|滴滴|出租|火车|高铁|机票|加油|停车|单车/],
+          ['购物', /淘宝|京东|拼多多|超市|商场|天猫|唯品会|衣服|鞋|日用/],
+          ['学习', /书|打印|文具|课程|考试|教材/],
+          ['娱乐', /电影|游戏|健身|KTV|会员|视频/],
+          ['医疗', /医院|药|诊所|挂号/],
+        ];
+        for (const [name, pattern] of rules) if (pattern.test(desc)) return name;
+        return '其他';
+      };
+      const transactions = parsedRows.map((row) => ({
+        date: row.date,
+        amount: row.amount,
+        desc: row.desc,
+        category: guess(row.desc),
+      }));
+      return send(res, 200, { ok: true, mode: 'ocr', transactions, raw: run.output.slice(0, 2000) });
+    }
     run = await runVision(BILL_PROMPT, 12000);
     if (!/\[[\s\S]*\]/.test(run.output)) {
       run = await runVision(BILL_PROMPT + '\n最多提取 10 条，只输出 JSON 数组。', 20000);
