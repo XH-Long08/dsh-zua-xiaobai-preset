@@ -1,4 +1,4 @@
-window.__ModuleLoader__.load({
+﻿window.__ModuleLoader__.load({
   id: '@local/dsh-zua-xiaobai-preset',
   factory(require) {
     const React = require('react');
@@ -529,27 +529,71 @@ window.__ModuleLoader__.load({
         } catch {}
       };
 
+      const splitCsvLine = (line) => {
+        const out = [];
+        let cur = '';
+        let quoted = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (quoted) {
+            if (ch === '"') {
+              if (line[i + 1] === '"') {
+                cur += '"';
+                i++;
+              } else {
+                quoted = false;
+              }
+            } else {
+              cur += ch;
+            }
+          } else if (ch === '"') {
+            quoted = true;
+          } else if (ch === ',') {
+            out.push(cur);
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        out.push(cur);
+        return out;
+      };
+
       const importCsv = () => {
         const lines = csv.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
         if (!lines.length) {
           setMsg('粘贴 CSV 内容');
           return;
         }
-        let start = 0;
+        let headerIndex = -1;
+        let header = [];
+        for (let i = 0; i < Math.min(lines.length, 6); i++) {
+          const cols = splitCsvLine(lines[i]).map((c) => c.trim());
+          if (cols.some((c) => /交易时间|交易对方|金额\(元\)|收\/支|日期|时间/.test(c))) {
+            header = cols;
+            headerIndex = i;
+            break;
+          }
+        }
         let index = { date: 0, amount: 1, desc: 2 };
-        if (/日期|时间|金额|说明|商户/.test(lines[0])) {
-          const header = lines[0].split(',').map((h) => h.trim());
+        let typeIndex = -1;
+        if (headerIndex >= 0) {
           const find = (names) => header.findIndex((h) => names.some((n) => h.includes(n)));
           index = {
-            date: find(['日期', '时间']),
-            amount: find(['金额', '支出']),
-            desc: find(['说明', '商户', '商品', '备注']),
+            date: find(['交易时间', '时间', '日期']),
+            amount: find(['金额']),
+            desc: find(['交易对方', '商户名称', '说明', '商品', '备注']),
           };
-          start = 1;
+          typeIndex = find(['收/支', '收支']);
         }
+        const start = headerIndex >= 0 ? headerIndex + 1 : 0;
         const added = [];
         for (let i = start; i < lines.length; i++) {
-          const cols = lines[i].split(',');
+          const cols = splitCsvLine(lines[i]);
+          if (typeIndex >= 0) {
+            const type = (cols[typeIndex] || '').trim();
+            if (type && type !== '支出') continue;
+          }
           const day = normalizeDate(cols[index.date]);
           const value = parseAmount(cols[index.amount]);
           const text = (cols[index.desc] || '未备注').replace(/"/g, '').trim();
@@ -563,10 +607,10 @@ window.__ModuleLoader__.load({
           });
         }
         if (!added.length) {
-          setMsg('没识别到记录，格式示例：2026-11-01,25.5,午饭');
+          setMsg('没识别到记录；微信/支付宝流水请确认含「交易时间、金额、交易对方」列');
           return;
         }
-        update([...added.slice(0, 200), ...bills]);
+        update([...added.slice(0, 500), ...bills]);
         setCsv('');
         setMsg(`已导入 ${added.length} 条`);
       };
