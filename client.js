@@ -823,6 +823,7 @@ window.__ModuleLoader__.load({
     const WALLET_POS = 'zua-wallet-pos';
     const TASKS_KEY = 'zua-tasks-v1';
     const CLASS_FIRED_KEY = 'zua-class-fired';
+    const CLASS_LEAD_KEY = 'zua-class-lead';
 
     function loadClassFired() {
       try {
@@ -1272,6 +1273,10 @@ window.__ModuleLoader__.load({
       const [taskRepeat, setTaskRepeat] = React.useState('daily');
       const [taskDate, setTaskDate] = React.useState(todayISO());
       const [taskMsg, setTaskMsg] = React.useState('');
+      const [classLead, setClassLead] = React.useState(() => {
+        const value = Number(localStorage.getItem(CLASS_LEAD_KEY));
+        return Number.isFinite(value) && value > 0 ? value : 10;
+      });
       const [draft, setDraft] = React.useState('');
       const [msg, setMsg] = React.useState('');
       const [username, setUsername] = React.useState('');
@@ -1360,6 +1365,8 @@ window.__ModuleLoader__.load({
       tasksRef.current = tasks;
       const timetableRef = React.useRef(timetable);
       timetableRef.current = timetable;
+      const classLeadRef = React.useRef(classLead);
+      classLeadRef.current = classLead;
 
       React.useEffect(() => {
         const tick = () => {
@@ -1405,7 +1412,8 @@ window.__ModuleLoader__.load({
             if (!slot) continue;
             const [h, m] = slot.start.split(':').map(Number);
             const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
-            const due = new Date(start.getTime() - 10 * 60000);
+            const leadMin = classLeadRef.current;
+            const due = new Date(start.getTime() - leadMin * 60000);
             const key = `${today}|${course.name}|${course.periods}`;
             if (now >= due && now < start && !fired[key]) {
               fired[key] = true;
@@ -1414,7 +1422,7 @@ window.__ModuleLoader__.load({
                 toastTitle: '上课提醒',
                 time: slot.start,
                 title: course.name,
-                note: `${course.place ? course.place + ' · ' : ''}10 分钟后上课`,
+                note: `${course.place ? course.place + ' · ' : ''}${leadMin} 分钟后上课`,
               });
             }
           }
@@ -1690,8 +1698,24 @@ window.__ModuleLoader__.load({
               : null,
             h(
               'div',
-              { style: { fontSize: '10px', opacity: 0.5 } },
-              '上课前 10 分钟会在右下角提醒（需 DSH 保持运行）',
+              { style: { display: 'flex', alignItems: 'center', gap: '6px', fontSize: '10px', opacity: 0.6 } },
+              '上课前',
+              h(
+                'select',
+                {
+                  value: classLead,
+                  onChange: (e) => {
+                    const value = Number(e.target.value);
+                    setClassLead(value);
+                    try {
+                      localStorage.setItem(CLASS_LEAD_KEY, String(value));
+                    } catch {}
+                  },
+                  style: { ...inputStyle, padding: '2px 4px', fontSize: '10px' },
+                },
+                [5, 10, 15, 20, 30].map((minutes) => h('option', { key: minutes, value: minutes }, String(minutes))),
+              ),
+              '分钟提醒（需 DSH 保持运行）',
             ),
             h(UpcomingBar, { rows: timetable, week: filterWeek, today, now }),
             h(CourseGrid, { rows: timetable, week: filterWeek, today }),
