@@ -821,6 +821,87 @@ window.__ModuleLoader__.load({
 
     const WALLET_HIDDEN = 'zua-wallet-hidden';
     const WALLET_POS = 'zua-wallet-pos';
+    const TASKS_KEY = 'zua-tasks-v1';
+
+    function loadTasks() {
+      try {
+        const value = JSON.parse(localStorage.getItem(TASKS_KEY) || '[]');
+        return Array.isArray(value) ? value : [];
+      } catch {
+        return [];
+      }
+    }
+
+    function saveTasks(list) {
+      try {
+        localStorage.setItem(TASKS_KEY, JSON.stringify(list));
+      } catch {}
+    }
+
+    function showTaskToast(task) {
+      try {
+        window.dispatchEvent(
+          new CustomEvent('zua-toast', {
+            detail: {
+              title: '定时任务完成',
+              body: `${task.time} ${task.title}${task.note ? ' · ' + task.note : ''}`,
+            },
+          }),
+        );
+      } catch {}
+    }
+
+    function ToastHost() {
+      const [toasts, setToasts] = React.useState([]);
+      React.useEffect(() => {
+        const handler = (event) => {
+          const detail = (event && event.detail) || {};
+          const id = Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+          setToasts((prev) => [...prev, { id, title: detail.title || '提示', body: detail.body || '' }]);
+          setTimeout(() => {
+            setToasts((prev) => prev.filter((toast) => toast.id !== id));
+          }, 6000);
+        };
+        window.addEventListener('zua-toast', handler);
+        return () => window.removeEventListener('zua-toast', handler);
+      }, []);
+      if (!toasts.length) return null;
+      return h(
+        'div',
+        {
+          style: {
+            position: 'fixed',
+            right: '18px',
+            bottom: '170px',
+            zIndex: 70,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '8px',
+            width: '280px',
+            pointerEvents: 'none',
+          },
+        },
+        toasts.map((toast) =>
+          h(
+            'div',
+            {
+              key: toast.id,
+              style: {
+                background: 'var(--dsw-alias-bg-layer-1, #ffffff)',
+                border: '.5px solid var(--dsw-alias-border-l3, rgba(127,127,127,0.25))',
+                borderLeft: '3px solid #1a9e6b',
+                borderRadius: '10px',
+                padding: '10px 12px',
+                boxShadow: '0 10px 30px rgba(0,0,0,0.2)',
+                color: 'var(--dsw-alias-label-primary, inherit)',
+              },
+            },
+            h('div', { style: { fontSize: '12px', fontWeight: 700, marginBottom: '2px' } }, toast.title),
+            toast.body ? h('div', { style: { fontSize: '11px', opacity: 0.65, lineHeight: 1.4 } }, toast.body) : null,
+          ),
+        ),
+      );
+    }
 
     function loadWalletPos() {
       try {
@@ -1170,6 +1251,12 @@ window.__ModuleLoader__.load({
       const currentWeek = Math.max(1, Math.min(info.week, 19));
       const [timetable, setTimetable] = React.useState(loadTimetable);
       const [sheetWeek, setSheetWeek] = React.useState(loadWeek);
+      const [tasks, setTasks] = React.useState(loadTasks);
+      const [taskTitle, setTaskTitle] = React.useState('');
+      const [taskTime, setTaskTime] = React.useState('09:00');
+      const [taskRepeat, setTaskRepeat] = React.useState('daily');
+      const [taskDate, setTaskDate] = React.useState(todayISO());
+      const [taskMsg, setTaskMsg] = React.useState('');
       const [draft, setDraft] = React.useState('');
       const [msg, setMsg] = React.useState('');
       const [username, setUsername] = React.useState('');
@@ -1253,6 +1340,83 @@ window.__ModuleLoader__.load({
         .filter((c) => c.day === today && weekIncluded(c.weeks, filterWeek))
         .sort((a, b) => (parseInt(a.periods, 10) || 0) - (parseInt(b.periods, 10) || 0));
 
+
+      const tasksRef = React.useRef(tasks);
+      tasksRef.current = tasks;
+
+      React.useEffect(() => {
+        const tick = () => {
+          const now = new Date();
+          const pad = (n) => String(n).padStart(2, '0');
+          const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+          const hhmm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+          let changed = false;
+          const next = tasksRef.current.map((task) => {
+            if (!task || !task.time) return task;
+            if (task.repeat === 'once') {
+              if (!task.date) return task;
+              const due = new Date(`${task.date}T${task.time}:00`);
+              if (!Number.isNaN(due.getTime()) && now >= due && !task.firedAt) {
+                showTaskToast(task);
+                changed = true;
+                return { ...task, firedAt: now.toISOString() };
+              }
+              return task;
+            }
+            if (hhmm >= task.time && task.lastFired !== today) {
+              const [h, m] = task.time.split(':').map(Number);
+              const due = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
+              if (now - due <= 3600000) showTaskToast(task);
+              changed = true;
+              return { ...task, lastFired: today };
+            }
+            return task;
+          });
+          if (changed) {
+            setTasks(next);
+            saveTasks(next);
+          }
+        };
+        tick();
+        const timer = setInterval(tick, 20000);
+        return () => clearInterval(timer);
+      }, []);
+
+      const addTask = () => {
+        const title = taskTitle.trim();
+        if (!title) {
+          setTaskMsg('填任务名称');
+          return;
+        }
+        if (!/^\d{2}:\d{2}$/.test(taskTime)) {
+          setTaskMsg('选择时间');
+          return;
+        }
+        if (taskRepeat === 'once' && !taskDate) {
+          setTaskMsg('选择日期');
+          return;
+        }
+        const task = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          title,
+          time: taskTime,
+          repeat: taskRepeat,
+          date: taskRepeat === 'once' ? taskDate : '',
+        };
+        const next = [...tasks, task];
+        setTasks(next);
+        saveTasks(next);
+        setTaskTitle('');
+        setTaskMsg('已添加');
+      };
+
+      const removeTask = (id) => {
+        const next = tasks.filter((task) => task.id !== id);
+        setTasks(next);
+        saveTasks(next);
+      };
+
+      const testToast = () => showTaskToast({ title: '测试提醒', time: taskTime, note: '这是一条测试提示' });
 
       const linkRow = h(
         'div',
@@ -1368,6 +1532,102 @@ window.__ModuleLoader__.load({
             '点击在右侧内置浏览器打开新标签，不调用系统默认程序',
           ),
           linkRow,
+        ),
+        h(
+          'div',
+          null,
+          h('div', { style: sectionTitle }, '定时任务'),
+          h(
+            'div',
+            { style: { ...card, display: 'flex', flexDirection: 'column', gap: '8px' } },
+            tasks.length
+              ? h(
+                  'div',
+                  { style: { display: 'flex', flexDirection: 'column', gap: '5px' } },
+                  tasks.map((task) =>
+                    h(
+                      'div',
+                      {
+                        key: task.id,
+                        style: {
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '8px',
+                          fontSize: '11px',
+                          borderTop: '.5px solid rgba(127,127,127,0.18)',
+                          paddingTop: '5px',
+                        },
+                      },
+                      h('span', { style: { fontWeight: 700, width: '44px' } }, task.time),
+                      h(
+                        'span',
+                        { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } },
+                        `${task.title}${task.repeat === 'once' && task.date ? `（${task.date}）` : '（每天）'}`,
+                      ),
+                      h(
+                        'button',
+                        {
+                          type: 'button',
+                          style: { ...btnStyle, padding: '2px 6px', fontSize: '10px' },
+                          onClick: () => removeTask(task.id),
+                        },
+                        '删',
+                      ),
+                    ),
+                  ),
+                )
+              : h('div', { style: { fontSize: '11px', opacity: 0.55 } }, '还没有定时任务'),
+            h('input', {
+              value: taskTitle,
+              onChange: (e) => setTaskTitle(e.target.value),
+              placeholder: '任务名称，如「喝水」「交作业」',
+              style: inputStyle,
+            }),
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+              h('input', {
+                type: 'time',
+                value: taskTime,
+                onChange: (e) => setTaskTime(e.target.value),
+                style: { ...inputStyle, flex: '1 1 90px' },
+              }),
+              h(
+                'select',
+                {
+                  value: taskRepeat,
+                  onChange: (e) => setTaskRepeat(e.target.value),
+                  style: { ...inputStyle, flex: '1 1 80px' },
+                },
+                h('option', { value: 'daily' }, '每天'),
+                h('option', { value: 'once' }, '一次'),
+              ),
+              taskRepeat === 'once'
+                ? h('input', {
+                    type: 'date',
+                    value: taskDate,
+                    onChange: (e) => setTaskDate(e.target.value),
+                    style: { ...inputStyle, flex: '1 1 110px' },
+                  })
+                : null,
+            ),
+            h(
+              'div',
+              { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+              h('button', { type: 'button', style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' }, onClick: addTask }, '添加'),
+              h(
+                'button',
+                { type: 'button', style: { ...btnStyle, padding: '4px 9px', fontSize: '11px' }, onClick: testToast },
+                '测试提示',
+              ),
+            ),
+            taskMsg ? h('div', { style: { fontSize: '11px', opacity: 0.6 } }, taskMsg) : null,
+            h(
+              'div',
+              { style: { fontSize: '10px', opacity: 0.5, lineHeight: 1.5 } },
+              '到点在右下角弹出提示；需要 DSH 保持运行，关闭后不会执行。',
+            ),
+          ),
         ),
         h(
           'div',
@@ -1552,6 +1812,10 @@ window.__ModuleLoader__.load({
 
         ctx.slots.inject('shell.overlay', () =>
           ctx.slots.register({ name: 'shell.overlay', id: 'zua-wallet', order: 50 }, WalletWidget),
+        );
+
+        ctx.slots.inject('shell.overlay', () =>
+          ctx.slots.register({ name: 'shell.overlay', id: 'zua-toast', order: 60 }, ToastHost),
         );
 
         ctx.effect(() => {
